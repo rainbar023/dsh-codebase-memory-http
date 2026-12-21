@@ -1,5 +1,5 @@
-# DSH Codebase Memory HTTP Plugin
+# DSH Codebase Memory HTTP Plugin and Bridge
 
-Connects DeepSeek Harness codebase-memory tools to a Codebase Memory MCP Streamable HTTP endpoint. The default endpoint is `http://127.0.0.1:8765/mcp`.
+Connect DeepSeek Harness codebase-memory tools to a Codebase Memory MCP Streamable HTTP endpoint. The repository also includes a Python standard-library bridge for hosts where Codebase Memory only supports stdio.
 
-See [README.zh-CN.md](README.zh-CN.md) for installation and configuration.
+See [README.zh-CN.md](README.zh-CN.md) for Chinese setup and configuration instructions.

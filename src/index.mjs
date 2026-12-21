@@ -9,20 +9,15 @@ let Schema
 try {
   Schema = require('@deepseek-ai/schemastery')
 } catch {
-  Schema = null
+  throw new Error('@deepseek-ai/schemastery is required to load this DSH plugin')
 }
 
 export const name = 'codebase-memory-http'
 export const inject = ['tools']
-export const Config = Schema
-  ? Schema.object({
-      httpUrl: Schema.string().default(DEFAULT_HTTP_URL).description('MCP Streamable HTTP endpoint.'),
-      requestTimeoutMs: Schema.number().default(30_000).description('Timeout for each MCP HTTP request.'),
-    })
-  : {
-      httpUrl: DEFAULT_HTTP_URL,
-      requestTimeoutMs: 30_000,
-    }
+export const Config = Schema.object({
+  httpUrl: Schema.string().default(DEFAULT_HTTP_URL).description('MCP Streamable HTTP 端点地址。'),
+  requestTimeoutMs: Schema.number().default(30_000).description('每次 MCP HTTP 请求的超时时间。'),
+})
 
 export function apply(ctx, config = {}) {
   const logger = ctx.logger?.('codebase-memory-http') || console
@@ -43,6 +38,3 @@ export function apply(ctx, config = {}) {
   return client
 }
 
-export { CodebaseMemoryHttpClient } from './client.mjs'
-export { createToolDefinitions, registerTools } from './tools.mjs'
-export default { name, inject, Config, apply }

@@ -1,7 +1,7 @@
 {
   "name": "@rainbar023/dsh-codebase-memory-http",
-  "version": "0.1.0",
-  "description": "DeepSeek Harness tools for a shared Codebase Memory MCP Streamable HTTP server.",
+  "version": "0.1.1",
+  "description": "为 DeepSeek Harness 连接 Codebase Memory MCP HTTP 服务，提供项目列表、符号搜索、源码片段和调用链分析工具。",
   "type": "module",
   "main": "./src/index.mjs",
   "exports": {
@@ -12,6 +12,7 @@
   "files": [
     "src",
     "skills",
+    "bridge",
     "cordis.patch.yml",
     "README.md",
     "README.zh-CN.md",
@@ -52,5 +53,8 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/rainbar023/dsh-codebase-memory-http.git"
+  },
+  "devDependencies": {
+    "@deepseek-ai/schemastery": "3.20.1"
   }
 }
