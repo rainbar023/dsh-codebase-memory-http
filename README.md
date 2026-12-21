@@ -156,10 +156,12 @@ HTTP 请求出错时，新版客户端会报告请求阶段、状态码和最多
 - `cbm_projects` 列出索引项目
 - `cbm_status` 只读检查索引时间、覆盖诊断、文档链接和监听状态
 - `cbm_search` 搜索知识图谱符号
-- `cbm_snippet` 读取符号源码
+- `cbm_snippet` 读取符号源码，可用 `source_mode: full` 获取实现，单次最多 500 行
 - `cbm_trace` 查询调用关系
-- `cbm_arch` 获取架构摘要
-- `cbm_search_code` 搜索索引源码文本
+- `cbm_arch` 获取架构摘要，可用 `directory` 限定目录，`aspects` 指定 `overview`、`file_tree`、`routes` 等分析内容
+- `cbm_search_code` 搜索索引源码文本，默认按字面量匹配，`regex: true` 启用正则，`file_pattern` 使用 glob
+
+除 `cbm_projects` 外，其余工具都必须明确指定 `project`。`cbm_arch` 不提供深度参数，上游架构接口不支持该参数。
 
 插件使用 Node.js 内置 `fetch`，不需要额外的运行时依赖。
 

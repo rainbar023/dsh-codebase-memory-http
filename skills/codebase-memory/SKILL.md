@@ -10,8 +10,9 @@ whenToUse: 探索代码结构、查找定义、分析调用方与被调用方、
 2. 使用 `cbm_status` 查看索引时间、监听状态和文档链接，并与当前 Git HEAD 核对。不要仅凭 ready 判断索引已同步。
 3. 使用 `cbm_search` 定位函数、类、接口或文件。
 4. 使用 `cbm_trace` 查询调用路径，并结合源码引用搜索核实影响面。
-5. 使用 `cbm_snippet` 获取符号片段，查看结果中的来源和验证元数据。
-6. 使用 `cbm_arch` 查看组件关系，使用 `cbm_search_code` 搜索索引文本。
+5. 使用 `cbm_snippet` 获取符号片段，读取实现时指定 `source_mode: full`，并查看来源和验证元数据。
+6. 使用 `cbm_arch` 查看组件关系，可通过 `directory` 和 `aspects` 限定范围。使用 `cbm_search_code` 搜索索引文本，正则查询必须设置 `regex: true`。
+7. 除项目列表外，每次调用必须指定 `project`。
 
 ## 证据边界
 

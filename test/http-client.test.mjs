@@ -39,7 +39,7 @@ test('calls a graph search tool through the same session', async (t) => {
   const text = result.content?.map((item) => item.text || '').join('\n') || ''
 
   assert.equal(result.isError, false)
-  assert.match(text, /CodebaseMemoryHttpClient|No matching|total/i)
+  assert.match(text, /CodebaseMemoryHttpClient/)
 })
 
 test('registers and executes DSH project and search tools', async (t) => {
@@ -74,7 +74,7 @@ test('registers and executes DSH project and search tools', async (t) => {
     limit: 5,
   }, {})
   assert.equal(search.ok, true)
-  assert.match(search.raw, /CodebaseMemoryHttpClient|No matching|total/i)
+  assert.match(search.raw, /CodebaseMemoryHttpClient/)
 })
 
 // The bridge can restart independently of a long-lived DSH plugin instance.
