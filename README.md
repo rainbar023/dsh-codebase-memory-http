@@ -124,8 +124,10 @@ AI 通常可以自动完成环境检查、安装插件、生成配置、启动�
 在仓库目录执行以下命令，`-Executable` 必须替换为本机 MCP 程序的实际路径。脚本使用 Python 自带的 `pythonw.exe`，无需额外依赖。
 
 ```powershell
-.\bridge\install-windows-task.ps1 -Executable 'C:\实际安装目录\codebase-memory-mcp.exe'
+.\bridge\install-windows-task.ps1 -Executable 'C:\实际安装目录\codebase-memory-mcp.exe' -WorkingDirectory 'E:\实际工作区'
 ```
+
+`WorkingDirectory` 指定 MCP 子进程的工作区，默认是此仓库根目录。请使用存在的普通工作区目录。程序安装目录被上游视为受限路径，从该目录启动会导致监听注册后又被撤销。不要将用户主目录、凭据目录或系统目录用作工作区。
 
 脚本会创建或更新当前用户的 `Codebase Memory MCP HTTP Bridge` 登录计划任务。更新已有任务时会短暂重启这个转接服务，使旧的 HTTP 会话失效。DSH 若仍持有旧会话，需要重新加载插件。不要移动注册任务时使用的仓库目录。
 
@@ -151,6 +153,8 @@ Route 节点可能包含示例路径、外部 URL 或误识别，不能把节点
 
 HTTP 请求出错时，新版客户端会报告请求阶段、状态码和最多 500 字符的响应详情。转接层会记录 HTTP 错误的请求方法、路径、状态和传输长度，不记录查询参数或请求正文。501 的原因需要结合这些日志定位，不能用索引重建代替连接排查。
 
+上游 0.13.0 有一项需要特别注意的行为。即使 `index_repository` 设置 `persistence: false`，只要项目已经存在 `.codebase-memory` 导出文件，上游在发布索引后仍会更新这些文件。该参数不能保证已有 `artifact.json` 和 `graph.db.zst` 保持原样。维护前需要备份原始文件，并核对哈希。
+
 ## 已提供的工具
 
 - `cbm_projects` 列出索引项目
@@ -174,6 +178,7 @@ HTTP 请求出错时，新版客户端会报告请求阶段、状态码和最多
 | `CBM_EXE` | `codebase-memory-mcp.exe` 或 `codebase-memory-mcp` | Codebase Memory MCP 可执行文件路径 |
 | `CBM_HOST` | `127.0.0.1` | HTTP 监听地址 |
 | `CBM_PORT` | `8765` | HTTP 监听端口 |
+| `CBM_WORKING_DIRECTORY` | 继承转接层的工作目录 | MCP 子进程工作区，也可用 `--working-directory` 指定 |
 | `CBM_LOG_FILE` | 本机状态目录中的 `http-bridge.log` | 日志文件路径 |
 
 健康检查地址为 `http://127.0.0.1:8765/health`，MCP 地址为 `http://127.0.0.1:8765/mcp`。

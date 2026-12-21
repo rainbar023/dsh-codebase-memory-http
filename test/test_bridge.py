@@ -1,4 +1,5 @@
 import http.client
+import io
 import importlib.util
 import logging
 import socket
@@ -93,6 +94,25 @@ class BridgeTests(unittest.TestCase):
         self.assertIn('status=501', messages)
         self.assertNotIn('secret-body', messages)
         self.assertNotIn('do-not-log', messages)
+
+    def test_upstream_process_receives_the_configured_workspace(self):
+        with patch.object(bridge.subprocess, 'Popen') as launch:
+            process = launch.return_value
+            process.stdout = io.BytesIO()
+            process.stderr = io.BytesIO()
+            process.stdin = io.BytesIO()
+            process.poll.return_value = 0
+            upstream = bridge.McpProcess('test-upstream', str(Path.cwd()))
+            self.assertEqual(launch.call_args.kwargs['cwd'], str(Path.cwd()))
+            upstream.close()
+
+    def test_initialize_passes_server_workspace_to_upstream(self):
+        self.server.working_directory = str(Path.cwd())
+        with patch.object(bridge, 'McpProcess') as upstream:
+            upstream.return_value.send.return_value = {'jsonrpc': '2.0', 'id': 1, 'result': {}}
+            status, _, _ = self.request('POST', '/mcp', b'{"id":1,"method":"initialize"}')
+            self.assertEqual(status, 200)
+            upstream.assert_called_once_with(self.server.executable, str(Path.cwd()))
 
     def test_mcp_get_reports_post_and_delete(self):
         status, _, headers = self.request('GET', '/mcp')

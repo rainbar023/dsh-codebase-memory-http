@@ -34,13 +34,14 @@ def resolve_executable() -> str:
 
 
 class McpProcess:
-    def __init__(self, executable: str) -> None:
+    def __init__(self, executable: str, working_directory: str | None = None) -> None:
         self.process = subprocess.Popen(
             [executable],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             bufsize=0,
+            cwd=working_directory,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
         self.responses: queue.Queue[dict[str, Any]] = queue.Queue()
@@ -99,9 +100,11 @@ class McpProcess:
 class BridgeServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address: tuple[str, int], executable: str) -> None:
+    def __init__(self, address: tuple[str, int], executable: str,
+                 working_directory: str | None = None) -> None:
         super().__init__(address, Handler)
         self.executable = executable
+        self.working_directory = working_directory
         self.sessions: dict[str, McpProcess] = {}
         self.sessions_lock = threading.Lock()
 
@@ -191,7 +194,7 @@ class Handler(BaseHTTPRequestHandler):
         session_id = self.headers.get("Mcp-Session-Id")
         if method == "initialize":
             try:
-                bridge = McpProcess(self.bridge.executable)
+                bridge = McpProcess(self.bridge.executable, self.bridge.working_directory)
             except OSError:
                 LOGGER.exception("Failed to start MCP process")
                 self._reply(502)
@@ -265,6 +268,7 @@ def configure_logging(log_file: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Codebase Memory MCP HTTP bridge")
     parser.add_argument("--executable", default=resolve_executable())
+    parser.add_argument("--working-directory", type=Path, default=os.environ.get("CBM_WORKING_DIRECTORY"))
     parser.add_argument("--host", default=os.environ.get("CBM_HOST", DEFAULT_HOST))
     parser.add_argument("--port", type=int, default=os.environ.get("CBM_PORT", str(DEFAULT_PORT)))
     parser.add_argument("--log-file", type=Path, default=os.environ.get("CBM_LOG_FILE", str(default_log_file())))
@@ -273,7 +277,10 @@ def main() -> None:
     try:
         if ("/" in args.executable or "\\" in args.executable) and not Path(args.executable).is_file():
             raise FileNotFoundError(args.executable)
-        with BridgeServer((args.host, args.port), args.executable) as server:
+        working_directory = str(args.working_directory.resolve(strict=True)) if args.working_directory else None
+        if working_directory and not Path(working_directory).is_dir():
+            raise NotADirectoryError(working_directory)
+        with BridgeServer((args.host, args.port), args.executable, working_directory) as server:
             LOGGER.info("Listening on http://%s:%s/mcp (PID %s)", args.host, args.port, os.getpid())
             server.serve_forever()
     except KeyboardInterrupt:

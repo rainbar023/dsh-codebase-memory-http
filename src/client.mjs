@@ -100,7 +100,7 @@ export class CodebaseMemoryHttpClient {
         params: {
           protocolVersion: PROTOCOL_VERSION,
           capabilities: {},
-          clientInfo: { name: 'dsh-codebase-memory-http', version: '0.1.4' },
+          clientInfo: { name: 'dsh-codebase-memory-http', version: '0.1.5' },
         },
       }, { sessionId: null })
       if (!initialized?.serverInfo) throw new Error('MCP initialize returned no serverInfo')

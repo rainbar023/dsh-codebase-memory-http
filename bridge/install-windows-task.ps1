@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$Executable,
     [string]$Python = 'python.exe',
+    [string]$WorkingDirectory = (Split-Path -Parent $PSScriptRoot),
     [ValidateRange(1, 65535)]
     [int]$Port = 8765,
     [string]$TaskName = 'Codebase Memory MCP HTTP Bridge'
@@ -15,9 +16,13 @@ $pythonWindowless = Join-Path (Split-Path -Parent $pythonPath) 'pythonw.exe'
 if (-not (Test-Path -LiteralPath $pythonWindowless -PathType Leaf)) {
     throw "未找到 pythonw.exe，请使用 -Python 指定完整 Python 安装中的 python.exe。"
 }
+$resolvedWorkingDirectory = (Resolve-Path -LiteralPath $WorkingDirectory).Path
+if (-not (Test-Path -LiteralPath $resolvedWorkingDirectory -PathType Container)) {
+    throw "WorkingDirectory 必须是存在的工作区目录。"
+}
 $bridgePath = Join-Path $PSScriptRoot 'cbm_http_bridge.py'
-$arguments = '-u "{0}" --executable "{1}" --host 127.0.0.1 --port {2}' -f $bridgePath, $resolvedExecutable, $Port
-$action = New-ScheduledTaskAction -Execute $pythonWindowless -Argument $arguments -WorkingDirectory $PSScriptRoot
+$arguments = '-u "{0}" --executable "{1}" --host 127.0.0.1 --port {2} --working-directory "{3}"' -f $bridgePath, $resolvedExecutable, $Port, $resolvedWorkingDirectory
+$action = New-ScheduledTaskAction -Execute $pythonWindowless -Argument $arguments -WorkingDirectory $resolvedWorkingDirectory
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable
 $existingTask = Get-ScheduledTask | Where-Object { $_.TaskName -eq $TaskName -and $_.TaskPath -eq '\' }
 if ($existingTask) {
