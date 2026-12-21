@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -133,6 +134,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, _format: str, *_args: Any) -> None:
         return
+
+    def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
+        if not str(code).isdigit() or int(code) < 400:
+            return
+        method = getattr(self, "command", "") or ""
+        method = method if re.fullmatch(r"[A-Z]{1,16}", method) else "invalid"
+        # Query strings, bodies and headers may contain credentials or source code.
+        path = urlsplit(getattr(self, "path", "")).path[:160]
+        LOGGER.warning(
+            "HTTP response method=%s path=%r status=%s content_length=%r transfer_encoding=%r client=%s",
+            method, path, code, self.headers.get("Content-Length", "")[:20],
+            self.headers.get("Transfer-Encoding", "")[:40], self.client_address,
+        )
 
     def _reply(self, status: int, body: bytes = b"", content_type: str = "application/json") -> None:
         self.send_response(status)

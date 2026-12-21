@@ -85,6 +85,15 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(any(r.exc_info for r in self.logs.records))
         self.assertEqual(self.request('GET', '/health')[0], 200)
 
+    def test_unsupported_method_is_logged_without_request_body(self):
+        status, _, _ = self.request('PATCH', '/mcp?token=do-not-log', b'secret-body')
+        self.assertEqual(status, 501)
+        messages = '\n'.join(record.getMessage() for record in self.logs.records)
+        self.assertIn('method=PATCH', messages)
+        self.assertIn('status=501', messages)
+        self.assertNotIn('secret-body', messages)
+        self.assertNotIn('do-not-log', messages)
+
     def test_mcp_get_reports_post_and_delete(self):
         status, _, headers = self.request('GET', '/mcp')
         self.assertEqual(status, 405)

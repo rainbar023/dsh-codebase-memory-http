@@ -64,7 +64,7 @@ test('registers and executes DSH project and search tools', async (t) => {
     await client.dispose()
   })
 
-  assert.equal(definitions.size, 6)
+  assert.equal(definitions.size, 7)
   const projects = await definitions.get('cbm_projects').execute({ reason: 'integration test' }, {})
   assert.match(projects.raw, /C-Users-rainb-Documents-Codex-2026-12-21-co/)
 
@@ -125,4 +125,41 @@ test('does not retry uncertain upstream failures', async () => {
   })
   await assert.rejects(client.callTool('list_projects'), /502/)
   assert.equal(toolCalls, 1)
+})
+
+
+test('includes the request stage and response detail for HTTP failures without retrying', async () => {
+  let requests = 0
+  const client = new CodebaseMemoryHttpClient({
+    httpUrl: 'http://test/mcp',
+    async fetchImpl() {
+      requests++
+      return new Response("Unsupported method ('PATCH')", { status: 501 })
+    },
+  })
+  await assert.rejects(client.connect(), (error) => {
+    assert.equal(error.status, 501)
+    assert.match(error.message, /initialize/)
+    assert.match(error.message, /Unsupported method/)
+    return true
+  })
+  assert.equal(requests, 1)
+})
+
+test('exposes index status without performing index writes', async () => {
+  const { createToolDefinitions } = await import('../src/tools.mjs')
+  const calls = []
+  const definitions = createToolDefinitions({
+    async callTool(name, args, signal) {
+      calls.push({ name, args, signal })
+      return { content: [{ type: 'text', text: 'indexed_at: old; watched: false' }] }
+    },
+  })
+  const status = definitions.find((item) => item.name === 'cbm_status')
+  assert.ok(status)
+  const result = await status.execute({ project: 'E-plarg-admin' }, {})
+  assert.match(result.raw, /watched: false/)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].name, 'index_status')
+  assert.equal(calls[0].args.project, 'E-plarg-admin')
 })

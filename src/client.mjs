@@ -67,7 +67,11 @@ export class CodebaseMemoryHttpClient {
         signal: controller.signal,
       })
       if (!response.ok && response.status !== 202) {
-        const error = new Error(`MCP HTTP request failed with status ${response.status}`)
+        const detail = (await response.text()).replace(/\s+/g, ' ').trim().slice(0, 500)
+        const stage = payload.method === 'tools/call'
+          ? `tools/call ${payload.params?.name || ''}`
+          : payload.method
+        const error = new Error(`MCP HTTP ${stage} failed with status ${response.status}${detail ? `: ${detail}` : ''}`)
         error.status = response.status
         throw error
       }
@@ -96,7 +100,7 @@ export class CodebaseMemoryHttpClient {
         params: {
           protocolVersion: PROTOCOL_VERSION,
           capabilities: {},
-          clientInfo: { name: 'dsh-codebase-memory-http', version: '0.1.2' },
+          clientInfo: { name: 'dsh-codebase-memory-http', version: '0.1.3' },
         },
       }, { sessionId: null })
       if (!initialized?.serverInfo) throw new Error('MCP initialize returned no serverInfo')

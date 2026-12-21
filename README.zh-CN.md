@@ -2,7 +2,7 @@
 
 此仓库包含两部分：
 
-- DeepSeek Harness 插件，将六个 `cbm_*` 工具连接到 Codebase Memory MCP 的 Streamable HTTP 服务。
+- DeepSeek Harness 插件，将七个 `cbm_*` 工具连接到 Codebase Memory MCP 的 Streamable HTTP 服务。
 - Python HTTP 转接层，在 `codebase-memory-mcp` 只支持 stdio 的主机上提供 HTTP 接口。
 
 默认 HTTP 地址为 `http://127.0.0.1:8765/mcp`。插件和转接层可以配合本机 Codex 使用同一个 Codebase Memory MCP 服务和索引。
@@ -139,9 +139,22 @@ AI 通常可以自动完成环境检查、安装插件、生成配置、启动�
 - 调用图可能不完整。`callers_total: 0` 只表示索引中没有找到调用方，不能作为无人调用、删除安全或完整影响面的结论。请结合源码引用搜索和文件 `read` 交叉验证。
 - HTTP 转接层不会补齐索引内容或调用关系，这些限制来自上游索引。升级插件或转接层不会自动修复旧索引。
 
+## 索引新鲜度与连接故障
+
+分析已有项目时，先调用 `cbm_projects` 获取项目名，再调用 `cbm_status`。`ready` 表示索引可以查询，不代表它与当前工作区一致。索引时间明显早于当前提交时，相关结论需要读取当前源码验证。
+
+`watch.watched: false` 且 `reason: not_session_project` 表示当前会话尚未注册该项目，查询操作本身不会注册监听。在全局 auto_watch 已启用时，可在活跃 MCP 会话中成功执行 `index_repository` 注册项目，然后复查状态。插件的只读工具不会为了查询自动重建索引。
+
+旧索引的 `doc_links` 错误需要刷新索引处理。`cross_repo.status: never_run` 表示尚未执行跨仓库分析。这两项与 HTTP 是否连通是不同状态。跨仓库分析也不能替代数据库或运行时验证。
+
+Route 节点可能包含示例路径、外部 URL 或误识别，不能把节点数量当作真实菜单或完整路由清单。
+
+HTTP 请求出错时，新版客户端会报告请求阶段、状态码和最多 500 字符的响应详情。转接层会记录 HTTP 错误的请求方法、路径、状态和传输长度，不记录查询参数或请求正文。501 的原因需要结合这些日志定位，不能用索引重建代替连接排查。
+
 ## 已提供的工具
 
 - `cbm_projects` 列出索引项目
+- `cbm_status` 只读检查索引时间、覆盖诊断、文档链接和监听状态
 - `cbm_search` 搜索知识图谱符号
 - `cbm_snippet` 读取符号源码
 - `cbm_trace` 查询调用关系

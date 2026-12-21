@@ -34,6 +34,26 @@ export function createToolDefinitions(client) {
       presentCall: (args) => ({ card: 'generic', title: 'Code Projects', kind: 'read', rawInput: args?.reason }),
     },
     {
+      name: 'cbm_status',
+      description: '只读检查项目索引时间、覆盖诊断、文档链接和自动监听状态。分析项目之前先检查此状态，再与当前 Git HEAD 和源码核对。ready 仅表示索引可查询，不能据此认定它已同步当前工作区。',
+      parameters: {
+        project: { type: 'string', required: true, description: '索引项目名称，例如 E-plarg-admin。' },
+      },
+      output: {
+        schema: { type: 'object', additionalProperties: true },
+        render: (_args, value) => renderText(value, '未返回索引状态。'),
+      },
+      async execute(args, exec) {
+        const result = await client.callTool('index_status', {
+          project: args.project,
+          diagnostics: 'summary',
+          format: 'tree',
+        }, exec?.signal)
+        return { ok: true, raw: result.content?.map((item) => item.text || '').join('\n') || '' }
+      },
+      presentCall: (args) => ({ card: 'generic', title: '索引状态', kind: 'read', rawInput: args?.project }),
+    },
+    {
       name: 'cbm_search',
       description: 'Search the knowledge graph for symbols, functions, classes, or files.',
       parameters: {
