@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+import argparse
 import json
+import logging
 import os
 import queue
 import subprocess
+import sys
 import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -15,13 +20,16 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 MAX_REQUEST_BYTES = 16 * 1024 * 1024
 REQUEST_TIMEOUT_SECONDS = 300
+LOGGER = logging.getLogger("cbm_http_bridge")
 
 
 def resolve_executable() -> str:
     configured = os.environ.get("CBM_EXE")
     if configured:
         return configured
-    return "codebase-memory-mcp.exe" if os.name == "nt" else "codebase-memory-mcp"
+    name = "codebase-memory-mcp.exe" if os.name == "nt" else "codebase-memory-mcp"
+    sibling = Path(__file__).resolve().with_name(name)
+    return str(sibling) if sibling.is_file() else name
 
 
 class McpProcess:
@@ -30,13 +38,21 @@ class McpProcess:
             [executable],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             bufsize=0,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
         self.responses: queue.Queue[dict[str, Any]] = queue.Queue()
         self.lock = threading.Lock()
         self.reader = threading.Thread(target=self._read_stdout, daemon=True)
         self.reader.start()
+        self.stderr_reader = threading.Thread(target=self._read_stderr, daemon=True)
+        self.stderr_reader.start()
+
+    def _read_stderr(self) -> None:
+        assert self.process.stderr is not None
+        for line in self.process.stderr:
+            LOGGER.warning("MCP stderr: %s", line.decode("utf-8", errors="replace").rstrip())
 
     def _read_stdout(self) -> None:
         assert self.process.stdout is not None
@@ -67,6 +83,16 @@ class McpProcess:
     def close(self) -> None:
         if self.process.poll() is None:
             self.process.terminate()
+        try:
+            self.process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait(timeout=5)
+        self.reader.join(timeout=1)
+        self.stderr_reader.join(timeout=1)
+        for stream in (self.process.stdin, self.process.stdout, self.process.stderr):
+            if stream is not None:
+                stream.close()
 
 
 class BridgeServer(ThreadingHTTPServer):
@@ -78,9 +104,28 @@ class BridgeServer(ThreadingHTTPServer):
         self.sessions: dict[str, McpProcess] = {}
         self.sessions_lock = threading.Lock()
 
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        LOGGER.error("HTTP request failed from %s", client_address, exc_info=sys.exc_info())
+
+    def server_close(self) -> None:
+        super().server_close()
+        with self.sessions_lock:
+            sessions = list(self.sessions.values())
+            self.sessions.clear()
+        for session in sessions:
+            session.close()
+
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+
+    def handle(self) -> None:
+        try:
+            super().handle()
+        except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+            # A cancelled request or a discarded keep-alive socket ends this connection.
+            self.close_connection = True
+            LOGGER.info("Client disconnected: %s", self.client_address)
 
     @property
     def bridge(self) -> BridgeServer:
@@ -101,6 +146,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if urlsplit(self.path).path == "/health":
             self._reply(200, b'{"status":"ok"}')
+            return
+        if urlsplit(self.path).path == "/mcp":
+            self.send_response(405)
+            self.send_header("Allow", "POST, DELETE")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
             return
         self._reply(404)
 
@@ -128,6 +179,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 bridge = McpProcess(self.bridge.executable)
             except OSError:
+                LOGGER.exception("Failed to start MCP process")
                 self._reply(502)
                 return
             session_id = str(uuid.uuid4())
@@ -143,6 +195,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             response = bridge.send(payload)
         except (OSError, RuntimeError, queue.Empty):
+            LOGGER.exception("MCP request failed: %s", method)
             if session_id:
                 with self.bridge.sessions_lock:
                     self.bridge.sessions.pop(session_id, None)
@@ -181,16 +234,39 @@ class Handler(BaseHTTPRequestHandler):
         self._reply(204)
 
 
-def main() -> None:
-    executable = resolve_executable()
-    if os.path.sep in executable and not os.path.isfile(executable):
-        raise FileNotFoundError(executable)
+def default_log_file() -> Path:
+    base = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / ".local" / "state")))
+    return base / "codebase-memory-mcp" / "http-bridge.log"
 
-    host = os.environ.get("CBM_HOST", DEFAULT_HOST)
-    port = int(os.environ.get("CBM_PORT", str(DEFAULT_PORT)))
-    server = BridgeServer((host, port), executable)
-    print(f"Codebase Memory MCP HTTP bridge listening on http://{host}:{port}/mcp")
-    server.serve_forever()
+
+def configure_logging(log_file: Path) -> None:
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    handler = RotatingFileHandler(log_file, maxBytes=2 * 1024 * 1024, backupCount=3, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    LOGGER.setLevel(logging.INFO)
+    LOGGER.addHandler(handler)
+    LOGGER.propagate = False
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Codebase Memory MCP HTTP bridge")
+    parser.add_argument("--executable", default=resolve_executable())
+    parser.add_argument("--host", default=os.environ.get("CBM_HOST", DEFAULT_HOST))
+    parser.add_argument("--port", type=int, default=os.environ.get("CBM_PORT", str(DEFAULT_PORT)))
+    parser.add_argument("--log-file", type=Path, default=os.environ.get("CBM_LOG_FILE", str(default_log_file())))
+    args = parser.parse_args()
+    configure_logging(args.log_file)
+    try:
+        if ("/" in args.executable or "\\" in args.executable) and not Path(args.executable).is_file():
+            raise FileNotFoundError(args.executable)
+        with BridgeServer((args.host, args.port), args.executable) as server:
+            LOGGER.info("Listening on http://%s:%s/mcp (PID %s)", args.host, args.port, os.getpid())
+            server.serve_forever()
+    except KeyboardInterrupt:
+        LOGGER.info("HTTP bridge stopped")
+    except Exception:
+        LOGGER.exception("HTTP bridge stopped unexpectedly")
+        raise
 
 
 if __name__ == "__main__":

@@ -61,7 +61,7 @@ export function createToolDefinitions(client) {
     },
     {
       name: 'cbm_snippet',
-      description: 'Read the source snippet for a qualified symbol from Codebase Memory.',
+      description: '读取索引中的符号片段。source_mode=outline、content_verified=false 或 store_generation=legacy 时仅用于定位签名和行号，具体实现必须用文件 read 核实。',
       parameters: {
         qualified_name: { type: 'string', required: true, description: 'Fully qualified symbol name.' },
         project: { type: 'string', description: 'Indexed project name.' },
@@ -85,7 +85,7 @@ export function createToolDefinitions(client) {
     },
     {
       name: 'cbm_trace',
-      description: 'Trace inbound, outbound, or bidirectional call paths for a symbol.',
+      description: '查询符号的调用路径。调用图可能漏边，callers_total=0 仅表示未索引到调用方。影响面分析必须结合源码引用搜索和文件 read，不得据此断言无人调用。',
       parameters: {
         symbol: { type: 'string', required: true, description: 'Function or symbol to trace.' },
         direction: { type: 'string', description: 'inbound, outbound, or both.' },

@@ -67,7 +67,9 @@ export class CodebaseMemoryHttpClient {
         signal: controller.signal,
       })
       if (!response.ok && response.status !== 202) {
-        throw new Error(`MCP HTTP request failed with status ${response.status}`)
+        const error = new Error(`MCP HTTP request failed with status ${response.status}`)
+        error.status = response.status
+        throw error
       }
 
       const returnedSession = response.headers.get('mcp-session-id')
@@ -83,8 +85,8 @@ export class CodebaseMemoryHttpClient {
 
   async connect() {
     if (this.disposed) throw new Error('Codebase Memory HTTP client is disposed')
-    if (this.sessionId) return
     if (this.startPromise) return this.startPromise
+    if (this.sessionId) return
 
     this.startPromise = (async () => {
       const initialized = await this.request({
@@ -94,7 +96,7 @@ export class CodebaseMemoryHttpClient {
         params: {
           protocolVersion: PROTOCOL_VERSION,
           capabilities: {},
-          clientInfo: { name: 'dsh-codebase-memory-http', version: '0.1.0' },
+          clientInfo: { name: 'dsh-codebase-memory-http', version: '0.1.2' },
         },
       }, { sessionId: null })
       if (!initialized?.serverInfo) throw new Error('MCP initialize returned no serverInfo')
@@ -104,7 +106,10 @@ export class CodebaseMemoryHttpClient {
         method: 'notifications/initialized',
         params: {},
       })
-    })().finally(() => {
+    })().catch((error) => {
+      this.sessionId = null
+      throw error
+    }).finally(() => {
       this.startPromise = null
     })
 
@@ -113,12 +118,23 @@ export class CodebaseMemoryHttpClient {
 
   async callTool(name, args = {}, signal) {
     await this.connect()
-    const result = await this.request({
+    const sessionId = this.sessionId
+    const payload = {
       jsonrpc: '2.0',
       id: this.nextId++,
       method: 'tools/call',
       params: { name, arguments: args },
-    }, { signal })
+    }
+    let result
+    try {
+      result = await this.request(payload, { signal, sessionId })
+    } catch (error) {
+      // A missing session means the server rejected the call before executing it.
+      if (error.status !== 404 || !sessionId) throw error
+      if (this.sessionId === sessionId) this.sessionId = null
+      await this.connect()
+      result = await this.request(payload, { signal })
+    }
 
     if (result?.isError) {
       const text = (result.content || [])

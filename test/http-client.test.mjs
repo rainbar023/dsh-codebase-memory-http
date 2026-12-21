@@ -76,3 +76,53 @@ test('registers and executes DSH project and search tools', async (t) => {
   assert.equal(search.ok, true)
   assert.match(search.raw, /CodebaseMemoryHttpClient|No matching|total/i)
 })
+
+// The bridge can restart independently of a long-lived DSH plugin instance.
+test('reconnects once after an expired HTTP session', async () => {
+  const calls = []
+  let initializations = 0
+  let toolCalls = 0
+  const client = new CodebaseMemoryHttpClient({
+    httpUrl: 'http://test/mcp',
+    async fetchImpl(_url, options) {
+      const payload = JSON.parse(options.body)
+      calls.push(payload.method)
+      if (payload.method === 'initialize') {
+        initializations++
+        return new Response(JSON.stringify({ result: { serverInfo: { name: 'test' } } }), {
+          headers: { 'Mcp-Session-Id': `session-${initializations}` },
+        })
+      }
+      if (payload.method === 'notifications/initialized') return new Response(null, { status: 202 })
+      toolCalls++
+      if (toolCalls === 1) return new Response(null, { status: 404 })
+      assert.equal(options.headers['Mcp-Session-Id'], 'session-2')
+      return new Response(JSON.stringify({ result: { content: [{ type: 'text', text: 'ok' }] } }))
+    },
+  })
+  const result = await client.callTool('list_projects')
+  assert.equal(result.content[0].text, 'ok')
+  assert.equal(initializations, 2)
+  assert.equal(toolCalls, 2)
+  assert.equal(calls.length, 6)
+})
+
+test('does not retry uncertain upstream failures', async () => {
+  let toolCalls = 0
+  const client = new CodebaseMemoryHttpClient({
+    httpUrl: 'http://test/mcp',
+    async fetchImpl(_url, options) {
+      const payload = JSON.parse(options.body)
+      if (payload.method === 'initialize') {
+        return new Response(JSON.stringify({ result: { serverInfo: { name: 'test' } } }), {
+          headers: { 'Mcp-Session-Id': 'session-1' },
+        })
+      }
+      if (payload.method === 'notifications/initialized') return new Response(null, { status: 202 })
+      toolCalls++
+      return new Response(null, { status: 502 })
+    },
+  })
+  await assert.rejects(client.callTool('list_projects'), /502/)
+  assert.equal(toolCalls, 1)
+})

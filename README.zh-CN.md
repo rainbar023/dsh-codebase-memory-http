@@ -1,39 +1,89 @@
-# DSH Codebase Memory HTTP 插件
+# DSH Codebase Memory HTTP 插件与转接层
 
-此插件将 DeepSeek Harness 的六个 `cbm_*` 工具连接到已有的 Codebase Memory MCP Streamable HTTP 服务。默认地址为 `http://127.0.0.1:8765/mcp`，与本机 Codex 使用同一个服务和索引。
+此仓库包含两部分：
 
-插件卡片说明：为 DeepSeek Harness 连接 Codebase Memory MCP HTTP 服务，提供项目列表、符号搜索、源码片段和调用链分析工具。
+- DeepSeek Harness 插件，将六个 `cbm_*` 工具连接到 Codebase Memory MCP 的 Streamable HTTP 服务。
+- Python HTTP 转接层，在 `codebase-memory-mcp` 只支持 stdio 的主机上提供 HTTP 接口。
 
-## HTTP 转接服务
+默认 HTTP 地址为 `http://127.0.0.1:8765/mcp`。插件和转接层可以配合本机 Codex 使用同一个 Codebase Memory MCP 服务和索引。
 
-仓库包含 `bridge/cbm_http_bridge.py`，可在 MCP 程序仅支持 stdio 的主机上提供 Streamable HTTP 接口。脚本只使用 Python 标准库，并默认监听本机回环地址 `127.0.0.1:8765`。
+## 新电脑安装
+
+新电脑需要准备以下环境：
+
+- DeepSeek Harness
+- Node.js 18 或更高版本
+- pnpm
+- Python 3.10 或更高版本
+- 可执行的 `codebase-memory-mcp`
+
+### 1. 确认 Codebase Memory MCP
+
+先确认新电脑已经安装 Codebase Memory MCP，并找到可执行文件路径。
 
 Windows PowerShell 示例：
 
 ```powershell
 $env:CBM_EXE = 'C:\Program Files\codebase-memory-mcp\codebase-memory-mcp.exe'
+```
+
+如果 `codebase-memory-mcp` 已经加入系统 `PATH`，可以省略 `CBM_EXE`。
+
+转接层会启动这个程序，并使用它已有的本地索引。它不会自动复制另一台电脑上的索引数据。
+
+### 2. 启动 HTTP 转接层
+
+先获取仓库，后续命令均在仓库目录执行。
+
+```powershell
+git clone https://github.com/rainbar023/dsh-codebase-memory-http.git
+Set-Location dsh-codebase-memory-http
+```
+
+前台启动适用于排查问题。Windows 如需无窗口运行及登录启动，使用下文的计划任务安装脚本，无需同时运行前台命令。
+
+在仓库目录执行：
+
+```powershell
 python .\bridge\cbm_http_bridge.py
 ```
 
 Linux 示例：
 
 ```bash
-CBM_EXE=/usr/local/bin/codebase-memory-mcp python3 bridge/cbm_http_bridge.py
+python3 bridge/cbm_http_bridge.py
 ```
 
-可通过 `CBM_HOST` 和 `CBM_PORT` 修改监听地址和端口。默认只允许本机连接。不要把服务直接绑定到公网或不可信局域网，转接层没有配置身份认证。
+默认监听 `127.0.0.1:8765`。启动后可以检查：
 
-健康检查地址为 `http://127.0.0.1:8765/health`。
+```powershell
+Invoke-WebRequest http://127.0.0.1:8765/health
+```
 
-## 安装
+如果需要修改监听地址或端口，可以设置：
 
-在 DSH profile 中安装 GitHub 仓库：
+```powershell
+$env:CBM_HOST = '127.0.0.1'
+$env:CBM_PORT = '8765'
+```
+
+当前转接层没有身份认证。除非已经配置认证和 HTTPS，否则不要绑定到公网或不可信网络。
+
+### 3. 在 DSH 中安装插件
+
+在 DSH profile 目录执行：
 
 ```powershell
 pnpm add github:rainbar023/dsh-codebase-memory-http
 ```
 
-插件会通过 `cordis.patch.yml` 加入 profile。HTTP 地址可在 profile 的 `cordis.patch.yml` 中配置：
+插件会通过仓库中的 `cordis.patch.yml` 自动加入 DSH profile。默认地址已经是：
+
+```text
+http://127.0.0.1:8765/mcp
+```
+
+如果转接层使用了其他地址，可以在 profile 的 `cordis.patch.yml` 中设置：
 
 ```yaml
 - id: codebase-memory-http
@@ -43,9 +93,53 @@ pnpm add github:rainbar023/dsh-codebase-memory-http
     requestTimeoutMs: 30000
 ```
 
-默认地址已经指向本机转接服务，因此通常无需重复配置。
+安装完成后重启 DeepSeek Harness，让它重新加载插件。
 
-## 工具
+## 直接让 AI 安装
+
+如果 AI 具备新电脑的命令行、文件系统和 DSH 配置访问权限，可以直接让它按本 README 完成安装。例如：
+
+```text
+请按照 https://github.com/rainbar023/dsh-codebase-memory-http 的 README，
+在这台电脑上安装并配置 DSH Codebase Memory HTTP 插件。
+
+请先检查 Node.js、pnpm、Python 和 codebase-memory-mcp 是否可用，
+确认 codebase-memory-mcp 的实际路径后再启动 HTTP 转接层。
+将转接层保持在 127.0.0.1:8765，安装 GitHub 上的 DSH 插件，
+检查 /health 返回成功，并告诉我还需要重启哪个程序。
+Windows 请使用仓库提供的 install-windows-task.ps1 配置无窗口登录启动，
+安装后验证 cbm_projects 可调用，不能仅以 /health 成功作为安装成功的依据。
+不要删除现有索引、配置或项目数据。
+```
+
+AI 通常可以自动完成环境检查、安装插件、生成配置、启动转接层和健康检查。以下情况仍可能需要用户参与：
+
+- DeepSeek Harness 只允许桌面界面管理 profile。
+- `codebase-memory-mcp` 尚未安装，且其安装来源需要用户选择。
+- AI 找不到本机 Codebase Memory 索引目录。
+- DeepSeek Harness 需要用户手动重启或重新加载插件。
+
+## Windows 无窗口运行与登录启动
+
+在仓库目录执行以下命令，`-Executable` 必须替换为本机 MCP 程序的实际路径。脚本使用 Python 自带的 `pythonw.exe`，无需额外依赖。
+
+```powershell
+.\bridge\install-windows-task.ps1 -Executable 'C:\实际安装目录\codebase-memory-mcp.exe'
+```
+
+脚本会创建或更新当前用户的 `Codebase Memory MCP HTTP Bridge` 登录计划任务。更新已有任务时会短暂重启这个转接服务，使旧的 HTTP 会话失效。DSH 若仍持有旧会话，需要重新加载插件。不要移动注册任务时使用的仓库目录。
+
+转接层及其启动的 MCP 子进程均使用无窗口方式运行。日志默认保存在 `%LOCALAPPDATA%\codebase-memory-mcp\http-bridge.log`，每份最大 2 MiB，保留三份历史文件。客户端正常断连仅记录 INFO，程序和上游服务异常保留错误堆栈。
+
+`/health` 只验证 HTTP 服务可用。安装后还应让 DSH 调用 `cbm_projects`，并对已有项目执行一次符号搜索，以确认上游连接和索引可用。
+
+## 索引与调用图的使用限制
+
+- 当片段包含 `source_mode: outline`、`content_verified: false` 或 `store_generation: legacy` 时，应把它作为结构和行号线索。分析逐行实现需要使用文件 `read` 核实当前源码。
+- 调用图可能不完整。`callers_total: 0` 只表示索引中没有找到调用方，不能作为无人调用、删除安全或完整影响面的结论。请结合源码引用搜索和文件 `read` 交叉验证。
+- HTTP 转接层不会补齐索引内容或调用关系，这些限制来自上游索引。升级插件或转接层不会自动修复旧索引。
+
+## 已提供的工具
 
 - `cbm_projects` 列出索引项目
 - `cbm_search` 搜索知识图谱符号
@@ -54,11 +148,29 @@ pnpm add github:rainbar023/dsh-codebase-memory-http
 - `cbm_arch` 获取架构摘要
 - `cbm_search_code` 搜索索引源码文本
 
-客户端为每个插件实例维护独立的 MCP 会话，使用 Node.js 内置 `fetch`，不需要额外运行时依赖。
+插件使用 Node.js 内置 `fetch`，不需要额外的运行时依赖。
+
+## HTTP 转接层配置
+
+转接层支持以下环境变量：
+
+| 变量 | 默认值 | 作用 |
+| --- | --- | --- |
+| `CBM_EXE` | `codebase-memory-mcp.exe` 或 `codebase-memory-mcp` | Codebase Memory MCP 可执行文件路径 |
+| `CBM_HOST` | `127.0.0.1` | HTTP 监听地址 |
+| `CBM_PORT` | `8765` | HTTP 监听端口 |
+| `CBM_LOG_FILE` | 本机状态目录中的 `http-bridge.log` | 日志文件路径 |
+
+健康检查地址为 `http://127.0.0.1:8765/health`，MCP 地址为 `http://127.0.0.1:8765/mcp`。
 
 ## 开发验证
 
 ```powershell
 npm test
 npm run pack:check
+python -m unittest discover -s test -p 'test_*.py'
 ```
+
+## 许可证
+
+MIT
