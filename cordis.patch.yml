@@ -1,0 +1,3 @@
+- insert:
+    - id: codebase-memory-http
+      name: '@rainbar023/dsh-codebase-memory-http'

@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { CodebaseMemoryHttpClient } from '../src/client.mjs'
+import { apply } from '../src/index.mjs'
+
+const endpoint = process.env.CBM_HTTP_URL || 'http://127.0.0.1:8765/mcp'
+
+test('initializes an MCP HTTP session and lists projects', async (t) => {
+  const client = new CodebaseMemoryHttpClient({
+    httpUrl: endpoint,
+    requestTimeoutMs: 10_000,
+  })
+  t.after(() => client.dispose())
+
+  await client.connect()
+  const result = await client.callTool('list_projects')
+  const text = result.content?.map((item) => item.text || '').join('\n') || ''
+
+  assert.match(text, /C-Users-rainb-Documents-Codex-2026-12-21-co/)
+})
+
+test('calls a graph search tool through the same session', async (t) => {
+  const client = new CodebaseMemoryHttpClient({
+    httpUrl: endpoint,
+    requestTimeoutMs: 10_000,
+  })
+  t.after(() => client.dispose())
+
+  const result = await client.callTool('search_graph', {
+    project: 'C-Users-rainb-Documents-Codex-2026-12-21-co',
+    name_pattern: 'CodebaseMemoryHttpClient',
+    limit: 5,
+  })
+  const text = result.content?.map((item) => item.text || '').join('\n') || ''
+
+  assert.equal(result.isError, false)
+  assert.match(text, /CodebaseMemoryHttpClient|No matching|total/i)
+})
+
+test('registers and executes DSH project and search tools', async (t) => {
+  const definitions = new Map()
+  const cleanups = []
+  const ctx = {
+    logger: () => ({ info() {}, warn() {} }),
+    tools: {
+      register(definition) {
+        definitions.set(definition.name, definition)
+      },
+    },
+    effect(callback) {
+      const cleanup = callback()
+      if (typeof cleanup === 'function') cleanups.push(cleanup)
+      return cleanup
+    },
+  }
+  const client = apply(ctx, { httpUrl: endpoint, requestTimeoutMs: 10_000 })
+  t.after(async () => {
+    for (const cleanup of cleanups.reverse()) cleanup()
+    await client.dispose()
+  })
+
+  assert.equal(definitions.size, 6)
+  const projects = await definitions.get('cbm_projects').execute({ reason: 'integration test' }, {})
+  assert.match(projects.raw, /C-Users-rainb-Documents-Codex-2026-12-21-co/)
+
+  const search = await definitions.get('cbm_search').execute({
+    project: 'C-Users-rainb-Documents-Codex-2026-12-21-co',
+    name_pattern: 'CodebaseMemoryHttpClient',
+    limit: 5,
+  }, {})
+  assert.equal(search.ok, true)
+  assert.match(search.raw, /CodebaseMemoryHttpClient|No matching|total/i)
+})

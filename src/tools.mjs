@@ -1,0 +1,182 @@
+import { createRequire } from 'node:module'
+
+const require = createRequire(import.meta.url)
+
+function textBlocks(text) {
+  return [{ type: 'text', text: String(text ?? '') }]
+}
+
+function renderText(value, fallback) {
+  if (value?.degraded) return textBlocks(`Code Intelligence Degraded: ${value.message || 'Service unavailable'}`)
+  return textBlocks(value?.raw || value?.overview || value?.snippet || value?.results || value?.message || fallback)
+}
+
+function projectArgs(args) {
+  return args.project ? { project: args.project } : {}
+}
+
+export function createToolDefinitions(client) {
+  return [
+    {
+      name: 'cbm_projects',
+      description: 'List all projects indexed by Codebase Memory.',
+      parameters: {
+        reason: { type: 'string', required: true, description: 'Brief reason for the lookup.' },
+      },
+      output: {
+        schema: { type: 'object', additionalProperties: true },
+        render: (_args, value) => renderText(value, 'No projects indexed.'),
+      },
+      async execute(_args, exec) {
+        const result = await client.callTool('list_projects', {}, exec?.signal)
+        return { ok: true, raw: result.content?.map((item) => item.text || '').join('\n') || '' }
+      },
+      presentCall: (args) => ({ card: 'generic', title: 'Code Projects', kind: 'read', rawInput: args?.reason }),
+    },
+    {
+      name: 'cbm_search',
+      description: 'Search the knowledge graph for symbols, functions, classes, or files.',
+      parameters: {
+        name_pattern: { type: 'string', description: 'Regex or substring for symbol names.' },
+        label: { type: 'string', description: 'Optional graph label such as Function, Class, Interface, or File.' },
+        file_path_pattern: { type: 'string', description: 'Optional regex for file paths.' },
+        project: { type: 'string', description: 'Indexed project name.' },
+        limit: { type: 'number', description: 'Maximum number of results.' },
+      },
+      output: {
+        schema: { type: 'object', additionalProperties: true },
+        render: (_args, value) => renderText(value, 'No matching symbols found.'),
+      },
+      async execute(args, exec) {
+        const result = await client.callTool('search_graph', {
+          ...projectArgs(args),
+          name_pattern: args.name_pattern || '',
+          label: args.label || '',
+          file_pattern: args.file_path_pattern || '',
+          limit: args.limit || 50,
+        }, exec?.signal)
+        return { ok: true, raw: result.content?.map((item) => item.text || '').join('\n') || '' }
+      },
+      presentCall: (args) => ({ card: 'generic', title: 'Code Search', kind: 'read', rawInput: args?.name_pattern || 'all' }),
+    },
+    {
+      name: 'cbm_snippet',
+      description: 'Read the source snippet for a qualified symbol from Codebase Memory.',
+      parameters: {
+        qualified_name: { type: 'string', required: true, description: 'Fully qualified symbol name.' },
+        project: { type: 'string', description: 'Indexed project name.' },
+        start_line: { type: 'number', description: 'Optional starting line.' },
+        max_lines: { type: 'number', description: 'Maximum number of lines.' },
+      },
+      output: {
+        schema: { type: 'object', additionalProperties: true },
+        render: (_args, value) => renderText(value, 'No snippet available.'),
+      },
+      async execute(args, exec) {
+        const result = await client.callTool('get_code_snippet', {
+          ...projectArgs(args),
+          qualified_name: args.qualified_name,
+          start_line: args.start_line,
+          max_lines: args.max_lines,
+        }, exec?.signal)
+        return { ok: true, snippet: result.content?.map((item) => item.text || '').join('\n') || '' }
+      },
+      presentCall: (args) => ({ card: 'generic', title: 'Code Snippet', kind: 'read', rawInput: args?.qualified_name }),
+    },
+    {
+      name: 'cbm_trace',
+      description: 'Trace inbound, outbound, or bidirectional call paths for a symbol.',
+      parameters: {
+        symbol: { type: 'string', required: true, description: 'Function or symbol to trace.' },
+        direction: { type: 'string', description: 'inbound, outbound, or both.' },
+        max_depth: { type: 'number', description: 'Maximum graph traversal depth.' },
+        project: { type: 'string', description: 'Indexed project name.' },
+      },
+      output: {
+        schema: { type: 'object', additionalProperties: true },
+        render: (_args, value) => renderText(value, 'No call paths found.'),
+      },
+      async execute(args, exec) {
+        const result = await client.callTool('trace_path', {
+          ...projectArgs(args),
+          function_name: args.symbol,
+          direction: args.direction || 'both',
+          depth: args.max_depth || 3,
+        }, exec?.signal)
+        return { ok: true, raw: result.content?.map((item) => item.text || '').join('\n') || '' }
+      },
+      presentCall: (args) => ({ card: 'generic', title: 'Code Call Trace', kind: 'read', rawInput: args?.symbol }),
+    },
+    {
+      name: 'cbm_arch',
+      description: 'Get an architectural summary for an indexed project or directory.',
+      parameters: {
+        directory: { type: 'string', description: 'Optional directory relative to the project root.' },
+        depth: { type: 'number', description: 'Analysis depth.' },
+        project: { type: 'string', description: 'Indexed project name.' },
+      },
+      output: {
+        schema: { type: 'object', additionalProperties: true },
+        render: (_args, value) => renderText(value, 'No architectural summary available.'),
+      },
+      async execute(args, exec) {
+        const result = await client.callTool('get_architecture', {
+          ...projectArgs(args),
+          path: args.directory || '',
+          depth: args.depth || 2,
+        }, exec?.signal)
+        return { ok: true, overview: result.content?.map((item) => item.text || '').join('\n') || '' }
+      },
+      presentCall: (args) => ({ card: 'generic', title: 'Architecture Summary', kind: 'read', rawInput: args?.directory || '' }),
+    },
+    {
+      name: 'cbm_search_code',
+      description: 'Search indexed source text by a query or regex.',
+      parameters: {
+        query: { type: 'string', required: true, description: 'Search text or regex pattern.' },
+        file_pattern: { type: 'string', description: 'Optional file path pattern.' },
+        limit: { type: 'number', description: 'Maximum number of results.' },
+        project: { type: 'string', description: 'Indexed project name.' },
+      },
+      output: {
+        schema: { type: 'object', additionalProperties: true },
+        render: (_args, value) => renderText(value, 'No matches found.'),
+      },
+      async execute(args, exec) {
+        const result = await client.callTool('search_code', {
+          ...projectArgs(args),
+          pattern: args.query,
+          file_pattern: args.file_pattern || '',
+          limit: args.limit || 50,
+        }, exec?.signal)
+        return { ok: true, results: result.content?.map((item) => item.text || '').join('\n') || '' }
+      },
+      presentCall: (args) => ({ card: 'generic', title: 'Search Code Text', kind: 'read', rawInput: args?.query }),
+    },
+  ]
+}
+
+export function registerTools(ctx, client) {
+  if (!ctx?.tools?.register) throw new Error('DSH tools service is unavailable')
+
+  let defineTool = (spec) => spec
+  try {
+    const dshTools = requireTools()
+    if (typeof dshTools.defineTool === 'function') defineTool = dshTools.defineTool
+  } catch {
+    // DSH may already accept plain tool definitions.
+  }
+
+  const registered = []
+  for (const definition of createToolDefinitions(client)) {
+    const apply = () => ctx.tools.register(defineTool(definition))
+    if (typeof ctx.effect === 'function') ctx.effect(apply, `codebase-memory-http: tool ${definition.name}`)
+    else apply()
+    registered.push(definition.name)
+  }
+  return registered
+}
+
+function requireTools() {
+  return require('@deepseek-ai/dsh-tools')
+}
