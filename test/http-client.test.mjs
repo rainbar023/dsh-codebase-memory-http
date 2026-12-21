@@ -2,8 +2,13 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { CodebaseMemoryHttpClient } from '../src/client.mjs'
 import { apply } from '../src/index.mjs'
+import * as pluginEntry from '../src/index.mjs'
 
 const endpoint = process.env.CBM_HTTP_URL || 'http://127.0.0.1:8765/mcp'
+
+test('exports only the four DSH function-plugin entry values', () => {
+  assert.deepEqual(Object.keys(pluginEntry).sort(), ['Config', 'apply', 'inject', 'name'])
+})
 
 test('initializes an MCP HTTP session and lists projects', async (t) => {
   const client = new CodebaseMemoryHttpClient({
