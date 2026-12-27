@@ -165,6 +165,7 @@ AI 通常可以自动完成环境检查、安装插件、生成配置、启动�
 #### 升级时按顺序执行
 
 1. **升级插件**：在 DSH 插件管理里接受升级/重装，或在目标 profile 目录执行 `pnpm add github:rainbar023/dsh-codebase-memory-http#main`（该 profile 须已通过 DSH 装过本插件）。确认已安装目录的 `package.json` 中 `version` 是目标版本。
+   - **任务已指向已安装插件目录时**，正在运行的 `cbm_http_bridge.py` / `cbm_watch_holder.py` 进程会让 pnpm/安装器替换该目录报 `EPERM: operation not permitted, rename ...dsh-codebase-memory-http_tmp_...`。先用 `Stop-ScheduledTask -TaskName 'Codebase Memory MCP HTTP Bridge','Codebase Memory MCP Watch Holder'` 停掉两个任务再升级（第 3 步的更新脚本会重新启动它们）；失败的 pnpm 会保留旧版本目录，可放心重试。
 2. **重载插件**：在 DSH 插件管理里对该插件切换一次启用，或重启 DSH。此时 HTTP 转接与文件监听仍是旧进程。
 3. **同步宿主机脚本**：用**升级后的已安装目录**里的更新脚本重启两个计划任务（把 profile 路径换成本机实际的）：
 
