@@ -26,7 +26,7 @@ HTTP 转接层只传输上游返回的数据，不补齐源码或调用关系。
 ## 索引维护边界
 
 - 查询已有项目不会自动注册该项目的文件监听。`watch.watched: false` 和 `reason: not_session_project` 表示这个项目没有作为任何活跃 MCP 会话的工作目录，不能据此认定全局 auto_watch 已关闭。
-- 上游在 auto_watch 启用时，可通过活跃会话内成功执行 `index_repository` 注册项目；一条会话只覆盖一个工作目录，目录联接不会连带指向的仓库。多仓库自动更新使用 `bridge/cbm_watch_holder.py`（Windows 安装脚本的 `-WatchProjects` 会注册对应登录任务）。插件升级后，已安装目录中的 `bridge/update-windows-task.ps1` 会按现有任务配置改用新版的转接和监听脚本并重启任务。监听是否生效必须重新检查状态，并保留对应的活跃会话。
+- 上游在 auto_watch 启用时，可通过活跃会话内成功执行 `index_repository` 注册项目；一条会话只覆盖一个工作目录，目录联接不会连带指向的仓库。多仓库自动更新使用 `bridge/cbm_watch_holder.py`（Windows 安装脚本的 `-WatchProjects` 会注册对应登录任务）。升级本插件后，必须用升级后的已安装目录里的 `bridge/update-windows-task.ps1` 重启两个计划任务，让宿主机改用新版转接和监听脚本（详见仓库 README「升级插件与配套脚本」）；只升级插件不会自动完成这一步。监听是否生效必须重新检查状态，并保留对应的活跃会话。
 - `doc_links` 提示旧索引时，需要刷新索引才能建立对应功能，不能靠 HTTP 重连修复。
 - `cross_repo.status: never_run` 表示未运行跨仓库分析。它不是 HTTP 连接故障，也不保证运行后能够识别数据库驱动的动态路由。
 - Route 节点来自静态抽取，可能包含示例、外部地址或误识别。路由总数不能作为真实菜单、已部署接口或完整运行时路由的结论。

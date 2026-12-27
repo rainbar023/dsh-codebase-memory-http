@@ -158,20 +158,30 @@ AI 通常可以自动完成环境检查、安装插件、生成配置、启动�
 
 ### 升级插件与配套脚本（宿主机同步）
 
-通过 DSH 安装插件的主机无需克隆仓库：插件包自带 `bridge/install-windows-task.ps1` 与 `bridge/cbm_watch_holder.py`，可直接在已安装的插件目录（DSH 配置目录下 `node_modules/@rainbar023/dsh-codebase-memory-http/bridge/`）运行安装脚本。
+> **给执行升级的 AI / 维护者：升级插件后必须再执行一次本节的 `update-windows-task.ps1`。** 插件安装或升级只会替换 DSH profile 里的插件文件，不会重新注册计划任务，也不会重启正在运行的进程；不执行这一步，宿主机上跑的仍是旧版 `cbm_http_bridge.py` / `cbm_watch_holder.py`。目前没有插件安装后的自动钩子，这一步是手动的；唯一等价的免手动方式是**任务已指向已安装插件目录后**重启电脑或重新登录，由登录计划任务重新启动并加载新脚本。
 
-插件升级只会替换 DSH 配置目录内已安装的插件文件；宿主机上已经注册的计划任务仍指向旧位置的脚本，运行中的持有者进程也仍是旧代码。因此升级插件后还要同步一次，让任务改用新版的 `cbm_http_bridge.py` 和 `cbm_watch_holder.py`：
+通过 DSH 安装插件的主机无需克隆仓库：插件包自带 `bridge/install-windows-task.ps1`、`bridge/update-windows-task.ps1`、`bridge/cbm_watch_holder.py`，都在已安装插件目录（DSH 配置目录下 `node_modules/@rainbar023/dsh-codebase-memory-http/bridge/`）里。
+
+#### 升级时按顺序执行
+
+1. **升级插件**：在 DSH 插件管理里接受升级/重装，或在目标 profile 目录执行 `pnpm add github:rainbar023/dsh-codebase-memory-http#main`（该 profile 须已通过 DSH 装过本插件）。确认已安装目录的 `package.json` 中 `version` 是目标版本。
+2. **重载插件**：在 DSH 插件管理里对该插件切换一次启用，或重启 DSH。此时 HTTP 转接与文件监听仍是旧进程。
+3. **同步宿主机脚本**：用**升级后的已安装目录**里的更新脚本重启两个计划任务（把 profile 路径换成本机实际的）：
 
 ```powershell
-# 在升级后的已安装插件目录里运行（把路径换成本机实际的 profile 目录）
 & 'C:\Users\<用户名>\.dsh\profiles\desktop\node_modules\@rainbar023\dsh-codebase-memory-http\bridge\update-windows-task.ps1'
 ```
 
-- `update-windows-task.ps1` 会从现有 `Codebase Memory MCP HTTP Bridge` / `Codebase Memory MCP Watch Holder` 两个任务的命令行中读取 MCP 程序路径、端口、工作目录、监听项目和模式，再用**当前脚本所在目录**的 `cbm_http_bridge.py` / `cbm_watch_holder.py` 重新注册并重启这两个任务。两个任务都指向新副本后，后续插件升级只需再执行一次这条命令。
+4. **验证**：`http://127.0.0.1:8765/health` 返回 `ok`；两个计划任务的 `Actions.Arguments` 里脚本路径是已安装插件目录；`%LOCALAPPDATA%\codebase-memory-mcp\watch-holder.log` 重启后出现各项目的 `watch registered`；DSH 中 `cbm_status` 的 `watch.watched` 为 `true`。若第 2 步在更新脚本之后做，则改在最后重载一次插件，让 DSH 重新连接新会话。
+
+#### 关于 `update-windows-task.ps1`
+
+- 无需参数：它从现有 `Codebase Memory MCP HTTP Bridge` / `Codebase Memory MCP Watch Holder` 两个任务的命令行中读取 MCP 程序路径、端口、工作目录、监听项目和模式，再用**当前脚本所在目录**的 `cbm_http_bridge.py` / `cbm_watch_holder.py` 重新注册并重启这两个任务。首次运行会把任务从仓库目录迁到已安装插件目录；此后安装路径不变，每次升级插件后重跑同一条命令即可。
 - 转接服务重启会让旧的 HTTP 会话失效，需要时重新加载 DSH 插件；监听持有者重启后会按原配置重新索引一次。
-- 需要改变配置时，可给 `update-windows-task.ps1` 传 `-WatchProjects` / `-WatchMode` / `-Port` / `-Python` 覆盖，或直接用 `install-windows-task.ps1` 带完整参数重装。
-- 从 git 克隆直接运行脚本的主机，先 `git pull`，再运行同一目录下的 `update-windows-task.ps1`（或重跑安装命令）。
-- 验证：`(Get-ScheduledTask -TaskName 'Codebase Memory MCP HTTP Bridge').Actions.Arguments` 等处的脚本路径已是新目录；`%LOCALAPPDATA%\codebase-memory-mcp\watch-holder.log` 出现各项目的 `watch registered`；DSH 中 `cbm_status` 的 `watch.watched` 为 `true`。
+- 需要改变配置时，可传 `-WatchProjects` / `-WatchMode` / `-Port` / `-Python` 覆盖，或直接用 `install-windows-task.ps1` 带完整参数重装。从未安装过计划任务的主机（没有上面的旧任务）改用 `install-windows-task.ps1 -Executable <codebase-memory-mcp.exe 路径> -WatchProjects <仓库...>`。
+- 计划任务是当前 Windows 用户的全局对象，无参数运行时以最后一个执行的 profile 副本为准；同一台机器上有多个 profile/终端在用本插件时，用哪个 profile 升级，就在哪个 profile 的升级后目录执行更新脚本。
+- 从 git 克隆直接运行脚本的主机：先 `git pull`，再运行该仓库目录下的 `update-windows-task.ps1`。
+- 非 Windows 主机没有计划任务：升级后需自行重启 `cbm_http_bridge.py` 与 `cbm_watch_holder.py` 进程，使它们加载新脚本。
 
 ## 索引与调用图的使用限制
 
