@@ -164,8 +164,12 @@ AI 通常可以自动完成环境检查、安装插件、生成配置、启动�
 
 #### 升级时按顺序执行
 
-1. **升级插件**：在 DSH 插件管理里接受升级/重装，或在目标 profile 目录执行 `pnpm add github:rainbar023/dsh-codebase-memory-http#main`（该 profile 须已通过 DSH 装过本插件）。确认已安装目录的 `package.json` 中 `version` 是目标版本。
-   - **任务已指向已安装插件目录时**，正在运行的 `cbm_http_bridge.py` / `cbm_watch_holder.py` 进程会让 pnpm/安装器替换该目录报 `EPERM: operation not permitted, rename ...dsh-codebase-memory-http_tmp_...`。先用 `Stop-ScheduledTask -TaskName 'Codebase Memory MCP HTTP Bridge','Codebase Memory MCP Watch Holder'` 停掉两个任务再升级（第 3 步的更新脚本会重新启动它们）；失败的 pnpm 会保留旧版本目录，可放心重试。
+1. **升级插件文件**（三选一）：
+   - **DSH 插件管理卸载再安装**：已安装的条目直接装新版本会报 `already-installed`。在插件管理里对 `@rainbar023/dsh-codebase-memory-http` 执行卸载（`remove_bundle`），再安装 `github:rainbar023/dsh-codebase-memory-http#main`。卸载会移除该插件的配置条目，重装后需要把配置补回（本插件即 `httpUrl: http://127.0.0.1:8765/mcp`，位于 profile 的 `cordis.patch.yml`，`id: codebase-memory-http`）。
+   - **直接在 profile 目录更新（保留配置）**：`pnpm add github:rainbar023/dsh-codebase-memory-http#main`（该 profile 须已装过本插件）。
+   - **仅重载已改动的本地文件**：对已安装条目调用一次启用（`set_plugin` enabled=true，条目 `include:codebase-memory-http`）。
+   - 升级后确认已安装目录的 `package.json` 中 `version` 是目标版本。
+   - **先释放文件占用，否则会失败**：任务已指向已安装插件目录时，运行中的 `cbm_http_bridge.py` / `cbm_watch_holder.py` 会让 pnpm/安装器替换该目录报 `EPERM: operation not permitted, rename ...dsh-codebase-memory-http_tmp_...`。先用 `Stop-ScheduledTask -TaskName 'Codebase Memory MCP HTTP Bridge','Codebase Memory MCP Watch Holder'` 停掉两个任务再升级（第 3 步的更新脚本会重新启动它们）；失败的 pnpm 会保留旧版本目录，可放心重试。DSH 自己加载本插件的 `.mjs` 源码不会锁文件，所以更新本插件时**不需要重启 DSH**；只有当占用来自 DSH 进程本身（例如插件带 native `.node` 模块或自带可执行文件）时，才需要退出 DSH、确认相关进程结束后再安装。
 2. **重载插件**：在 DSH 插件管理里对该插件切换一次启用，或重启 DSH。此时 HTTP 转接与文件监听仍是旧进程。
 3. **同步宿主机脚本**：用**升级后的已安装目录**里的更新脚本重启两个计划任务（把 profile 路径换成本机实际的）：
 
