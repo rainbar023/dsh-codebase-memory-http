@@ -106,6 +106,19 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(launch.call_args.kwargs['cwd'], str(Path.cwd()))
             upstream.close()
 
+    def test_upstream_process_accepts_command_vector_and_request_timeout(self):
+        with patch.object(bridge.subprocess, 'Popen') as launch:
+            process = launch.return_value
+            process.stdout = io.BytesIO()
+            process.stderr = io.BytesIO()
+            process.stdin = io.BytesIO()
+            process.poll.return_value = 0
+            upstream = bridge.McpProcess(['python', 'fake_upstream.py'], str(Path.cwd()), request_timeout=12.5)
+            self.assertEqual(launch.call_args.args[0], ['python', 'fake_upstream.py'])
+            self.assertEqual(launch.call_args.kwargs['cwd'], str(Path.cwd()))
+            self.assertEqual(upstream.request_timeout, 12.5)
+            upstream.close()
+
     def test_initialize_passes_server_workspace_to_upstream(self):
         self.server.working_directory = str(Path.cwd())
         with patch.object(bridge, 'McpProcess') as upstream:

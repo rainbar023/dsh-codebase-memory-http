@@ -127,13 +127,34 @@ AI 通常可以自动完成环境检查、安装插件、生成配置、启动�
 .\bridge\install-windows-task.ps1 -Executable 'C:\实际安装目录\codebase-memory-mcp.exe' -WorkingDirectory 'E:\实际工作区'
 ```
 
-`WorkingDirectory` 指定 MCP 子进程的工作区，默认是此仓库根目录。请使用存在的普通工作区目录。程序安装目录被上游视为受限路径，从该目录启动会导致监听注册后又被撤销。不要将用户主目录、凭据目录或系统目录用作工作区。
+`WorkingDirectory` 指定转接层启动的 MCP 子进程的工作目录，默认是此仓库根目录。请使用存在的普通目录。程序安装目录被上游视为受限路径，从该目录启动会导致监听注册后又被撤销。不要将用户主目录、凭据目录或系统目录用作工作区。
 
 脚本会创建或更新当前用户的 `Codebase Memory MCP HTTP Bridge` 登录计划任务。更新已有任务时会短暂重启这个转接服务，使旧的 HTTP 会话失效。DSH 若仍持有旧会话，需要重新加载插件。不要移动注册任务时使用的仓库目录。
 
 转接层及其启动的 MCP 子进程均使用无窗口方式运行。日志默认保存在 `%LOCALAPPDATA%\codebase-memory-mcp\http-bridge.log`，每份最大 2 MiB，保留三份历史文件。客户端正常断连仅记录 INFO，程序和上游服务异常保留错误堆栈。
 
 `/health` 只验证 HTTP 服务可用。安装后还应让 DSH 调用 `cbm_projects`，并对已有项目执行一次符号搜索，以确认上游连接和索引可用。
+
+### 多仓库自动更新（Watch Holder）
+
+上游只在项目作为「活跃 MCP 会话的工作目录」时为其注册文件监听。一条 MCP stdio 会话只有一个工作目录，HTTP 转接层默认也只启动一个子进程，因此：
+
+- `-WorkingDirectory` 只能让一个目录被监听。把它设成 `E:\plarg-workspace` 这样的目录联接（junction）壳目录时，上游监听的是壳目录本身，联接下面的真实仓库不会因此被监听。
+- 要让多个仓库在文件变化后自动更新索引，每个仓库根目录都需要一条常驻的 MCP stdio 会话（cwd 即仓库根），并在会话内成功执行一次 `index_repository`。`cbm_status` 等只读查询不会注册监听。
+
+`bridge/cbm_watch_holder.py` 负责保持这些会话。给安装脚本追加 `-WatchProjects`，会在安装或更新 HTTP 转接服务的同时，创建或更新当前用户的 `Codebase Memory MCP Watch Holder` 登录计划任务：
+
+```powershell
+.\bridge\install-windows-task.ps1 -Executable 'C:\实际安装目录\codebase-memory-mcp.exe' `
+  -WatchProjects 'E:\plarg-admin','E:\plarg-web','E:\plarg-h5','E:\plarg-mobile'
+```
+
+- `-WatchProjects` 接收若干已存在的仓库根目录（`-File` 方式下也接受逗号分隔），重复目录自动去重；不传时只安装 HTTP 转接服务，不触碰已有的监听任务。
+- 持有者为每个项目维持一条会话：启动时执行一次 `index_repository`（默认 `--mode full`，可用 `-WatchMode` 改为 `moderate` 或 `fast`），随后保持连接。会话退出或失败会自动重试（基础间隔 5 秒，逐次递增，上限 60 秒）。
+- Windows 下持有者把子进程绑定到作业对象，持有者进程退出或崩溃时上游子进程随之结束，不会残留旧监听。修改监听列表后重新执行带 `-WatchProjects` 的安装命令即可。
+- 监听任务日志默认保存在 `%LOCALAPPDATA%\codebase-memory-mcp\watch-holder.log`，每份最大 2 MiB，保留三份历史文件；可用环境变量 `CBM_WATCH_LOG_FILE` 或命令行 `--log-file` 覆盖。
+- 每个项目的状态取自该会话内的 `index_status`：日志出现 `watch registered` 表示 `watched: true`；出现 `watch inactive` 表示上游没有注册监听，通常是全局 `auto_watch` 被关闭，应检查上游设置后重试。
+- 不在 Windows 上运行时，可在进程管理器中常驻 `python .\bridge\cbm_watch_holder.py --project E:\repo-a --project E:\repo-b`；也可用 `--projects-file` 指定每行一个目录的列表文件（`#` 开头为注释），或用环境变量 `CBM_WATCH_PROJECTS`（Windows 用 `;`、其它系统用 `:` 分隔）。`--executable` 默认取 `CBM_EXE` 或 `PATH`。
 
 ## 索引与调用图的使用限制
 
@@ -145,7 +166,7 @@ AI 通常可以自动完成环境检查、安装插件、生成配置、启动�
 
 分析已有项目时，先调用 `cbm_projects` 获取项目名，再调用 `cbm_status`。`ready` 表示索引可以查询，不代表它与当前工作区一致。索引时间明显早于当前提交时，相关结论需要读取当前源码验证。
 
-`watch.watched: false` 且 `reason: not_session_project` 表示当前会话尚未注册该项目，查询操作本身不会注册监听。在全局 auto_watch 已启用时，可在活跃 MCP 会话中成功执行 `index_repository` 注册项目，然后复查状态。插件的只读工具不会为了查询自动重建索引。
+`watch.watched: false` 且 `reason: not_session_project` 表示当前没有任何活跃 MCP 会话以该项目为工作目录。查询操作本身不会注册监听，插件的只读工具也不会为了查询自动重建索引。要让项目自动更新：单目录可在活跃会话中成功执行 `index_repository` 后复查状态；多仓库使用上面的 Watch Holder（`-WatchProjects`），注册完成后复查 `cbm_status`。
 
 旧索引的 `doc_links` 错误需要刷新索引处理。`cross_repo.status: never_run` 表示尚未执行跨仓库分析。这两项与 HTTP 是否连通是不同状态。跨仓库分析也不能替代数据库或运行时验证。
 
@@ -182,6 +203,8 @@ HTTP 请求出错时，新版客户端会报告请求阶段、状态码和最多
 | `CBM_LOG_FILE` | 本机状态目录中的 `http-bridge.log` | 日志文件路径 |
 
 健康检查地址为 `http://127.0.0.1:8765/health`，MCP 地址为 `http://127.0.0.1:8765/mcp`。
+
+多仓库监听持有者（`bridge/cbm_watch_holder.py`）支持环境变量 `CBM_WATCH_PROJECTS`（项目根目录列表）和 `CBM_WATCH_LOG_FILE`（日志文件路径），完整参数见上文「多仓库自动更新（Watch Holder）」。
 
 ## 开发验证
 

@@ -13,7 +13,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 from urllib.parse import urlsplit
 
 
@@ -34,9 +34,12 @@ def resolve_executable() -> str:
 
 
 class McpProcess:
-    def __init__(self, executable: str, working_directory: str | None = None) -> None:
+    def __init__(self, executable: str | Sequence[str], working_directory: str | None = None,
+                 request_timeout: float = REQUEST_TIMEOUT_SECONDS) -> None:
+        command = [executable] if isinstance(executable, str) else [str(part) for part in executable]
+        self.request_timeout = request_timeout
         self.process = subprocess.Popen(
-            [executable],
+            command,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -78,7 +81,7 @@ class McpProcess:
             if "id" not in message:
                 return None
             while True:
-                response = self.responses.get(timeout=REQUEST_TIMEOUT_SECONDS)
+                response = self.responses.get(timeout=self.request_timeout)
                 if response.get("id") == message["id"]:
                     return response
 
