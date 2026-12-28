@@ -47,17 +47,33 @@ for line in sys.stdin:
         name = message['params']['name']
         arguments = message['params'].get('arguments', {})
         if name == 'index_repository':
-            text = json.dumps({
+            value = {
                 'project': PROJECT_NAME,
                 'repo_path': arguments.get('repo_path'),
                 'mode': arguments.get('mode'),
                 'cwd': os.getcwd(),
-            })
+            }
+            text = json.dumps(value)
+            result = {'content': [{'type': 'text', 'text': text}], 'isError': False}
         elif name == 'index_status':
-            text = 'project: {}\nnodes: 3\nwatch:\n  watched: {}\n  strategy: git\n'.format(PROJECT_NAME, WATCH_STATE)
+            if arguments.get('format') == 'json':
+                value = {
+                    'project': PROJECT_NAME,
+                    'nodes': 3,
+                    'watch': {'watched': WATCH_STATE == 'true', 'strategy': 'git'},
+                }
+                text = json.dumps(value)
+                result = {
+                    'content': [{'type': 'text', 'text': text}],
+                    'structuredContent': value,
+                    'isError': False,
+                }
+            else:
+                text = 'project: {}\nnodes: 3\nwatch:\n  watched: {}\n  strategy: git\n'.format(PROJECT_NAME, WATCH_STATE)
+                result = {'content': [{'type': 'text', 'text': text}], 'isError': False}
         else:
             reply(message['id'], error={'code': -32602, 'message': 'unknown tool'})
             continue
-        reply(message['id'], {'content': [{'type': 'text', 'text': text}], 'isError': False})
+        reply(message['id'], result)
     else:
         reply(message['id'], error={'code': -32601, 'message': 'method not found'})

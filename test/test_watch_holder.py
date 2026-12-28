@@ -79,7 +79,7 @@ class WatchSessionTests(unittest.TestCase):
         index_args = calls[0]['params']['arguments']
         self.assertEqual(index_args['repo_path'], self.project)
         self.assertEqual(index_args['mode'], 'fast')
-        self.assertEqual(calls[1]['params']['arguments'], {'project': 'Fake-Project'})
+        self.assertEqual(calls[1]['params']['arguments'], {'project': 'Fake-Project', 'format': 'json'})
 
     def test_watch_state_false_is_parsed(self):
         session = holder.WatchSession(self.command('false'), self.project, 'full', 15)
@@ -90,10 +90,24 @@ class WatchSessionTests(unittest.TestCase):
         finally:
             session.close()
 
-    def test_tool_text_reports_upstream_error(self):
-        self.assertEqual(holder.tool_text({'content': [{'type': 'text', 'text': 'ok'}]}, 'index_status'), 'ok')
+    def test_tool_value_prefers_structured_content_and_parses_json_text(self):
+        structured = {'watch': {'watched': True}}
+        self.assertEqual(
+            holder.tool_value({'structuredContent': structured, 'content': []}, 'index_status'),
+            structured,
+        )
+        self.assertEqual(
+            holder.tool_value({'content': [{'type': 'text', 'text': '{"project":"demo"}'}]}, 'index_repository'),
+            {'project': 'demo'},
+        )
+        self.assertEqual(
+            holder.tool_value({'content': [{'type': 'text', 'text': 'ok'}]}, 'index_status'),
+            {'text': 'ok'},
+        )
+
+    def test_tool_value_reports_upstream_error(self):
         with self.assertRaises(RuntimeError):
-            holder.tool_text({'content': [{'type': 'text', 'text': 'boom'}], 'isError': True}, 'index_repository')
+            holder.tool_value({'content': [{'type': 'text', 'text': 'boom'}], 'isError': True}, 'index_repository')
 
 
 class ProjectWatchTests(unittest.TestCase):
@@ -104,10 +118,13 @@ class ProjectWatchTests(unittest.TestCase):
         os.makedirs(self.project)
         self.log_path = os.path.join(self.root, 'requests.log')
         self.stop_event = None
+        self.threads = []
 
     def tearDown(self):
         if self.stop_event is not None:
             self.stop_event.set()
+        for thread in self.threads:
+            thread.join(timeout=10)
         self._temp.cleanup()
 
     def start_watch(self, watched='true'):
@@ -116,7 +133,7 @@ class ProjectWatchTests(unittest.TestCase):
             command, self.project, stop_event=self.stop_event, poll_interval=0.2, retry_delay=0.2, index_timeout=15
         )
         thread.start()
-        self.addCleanup(self.stop_watch, thread)
+        self.threads.append(thread)
         return thread
 
     def stop_watch(self, thread):

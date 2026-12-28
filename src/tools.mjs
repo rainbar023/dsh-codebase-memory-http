@@ -6,9 +6,99 @@ function textBlocks(text) {
   return [{ type: 'text', text: String(text ?? '') }]
 }
 
-function renderText(value, fallback) {
-  if (value?.degraded) return textBlocks(`Code Intelligence Degraded: ${value.message || 'Service unavailable'}`)
-  return textBlocks(value?.raw || value?.overview || value?.snippet || value?.results || value?.message || fallback)
+function structuredValue(result) {
+  if (result?.structuredContent !== undefined && result.structuredContent !== null) {
+    return result.structuredContent
+  }
+
+  const content = Array.isArray(result?.content) ? result.content : []
+  const textBlocks = content.filter((item) => item?.type === 'text').map((item) => item.text || '')
+  if (content.length === 1 && textBlocks.length === 1) {
+    try {
+      return JSON.parse(textBlocks[0])
+    } catch {
+      return { text: textBlocks[0] }
+    }
+  }
+
+  return content.length ? { content } : {}
+}
+
+function jsonResult(result) {
+  return { ok: true, data: structuredValue(result) }
+}
+
+function errorResult(error, details = {}) {
+  const message = error instanceof Error ? error.message : String(error ?? 'Unknown error')
+  return { ok: false, error: message, ...details }
+}
+
+async function callJsonTool(client, name, args, signal) {
+  try {
+    return jsonResult(await client.callTool(name, args, signal))
+  } catch (error) {
+    if (signal?.aborted || error?.name === 'AbortError') throw error
+    return errorResult(error)
+  }
+}
+
+function symbolNamePattern(qualifiedName) {
+  const symbolName = String(qualifiedName || '').split('.').at(-1)
+  if (!symbolName) return ''
+  return `^${symbolName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`
+}
+
+function qualifiedNameCandidates(result) {
+  const value = structuredValue(result)
+  const names = new Set()
+
+  const addRows = (rows, prefix = '') => {
+    if (!Array.isArray(rows)) return
+    for (const row of rows) {
+      if (row && typeof row === 'object' && !Array.isArray(row)) {
+        let hasQualifiedName = false
+        for (const key of ['qualified_name', 'qn']) {
+          if (typeof row[key] === 'string' && row[key]) {
+            names.add(row[key])
+            hasQualifiedName = true
+          }
+        }
+        if (hasQualifiedName) continue
+        if (typeof row.name === 'string' && row.name) {
+          names.add(prefix ? `${prefix}.${row.name}` : row.name)
+        }
+      } else {
+        const name = Array.isArray(row) ? row[0] : row
+        if (typeof name === 'string' && name) names.add(prefix ? `${prefix}.${name}` : name)
+      }
+    }
+  }
+
+  if (!value || typeof value !== 'object') return names
+  for (const key of ['qualified_name', 'qn']) {
+    if (typeof value[key] === 'string' && value[key]) names.add(value[key])
+  }
+  if (Array.isArray(value.groups)) {
+    for (const group of value.groups) {
+      if (group && typeof group === 'object') addRows(group.rows, group.qn_prefix || '')
+    }
+  }
+  addRows(value.rows, value.qn_prefix || '')
+  addRows(value.results)
+  addRows(value.matches)
+  return names
+}
+
+function symbolNotFound(error) {
+  const message = error instanceof Error ? error.message : String(error ?? '')
+  return /\bsymbol not found\b/i.test(message)
+}
+
+function renderJson(_args, value) {
+  const rendered = value?.degraded
+    ? { ok: false, error: value.message || 'Service unavailable' }
+    : value ?? {}
+  return textBlocks(JSON.stringify(rendered, null, 2))
 }
 
 function projectArgs(args) {
@@ -25,11 +115,10 @@ export function createToolDefinitions(client) {
       },
       output: {
         schema: { type: 'object', additionalProperties: true },
-        render: (_args, value) => renderText(value, 'No projects indexed.'),
+        render: renderJson,
       },
       async execute(_args, exec) {
-        const result = await client.callTool('list_projects', {}, exec?.signal)
-        return { ok: true, raw: result.content?.map((item) => item.text || '').join('\n') || '' }
+        return callJsonTool(client, 'list_projects', { format: 'json' }, exec?.signal)
       },
       presentCall: (args) => ({ card: 'generic', title: 'Code Projects', kind: 'read', rawInput: args?.reason }),
     },
@@ -41,15 +130,14 @@ export function createToolDefinitions(client) {
       },
       output: {
         schema: { type: 'object', additionalProperties: true },
-        render: (_args, value) => renderText(value, '未返回索引状态。'),
+        render: renderJson,
       },
       async execute(args, exec) {
-        const result = await client.callTool('index_status', {
+        return callJsonTool(client, 'index_status', {
           project: args.project,
           diagnostics: 'summary',
-          format: 'tree',
+          format: 'json',
         }, exec?.signal)
-        return { ok: true, raw: result.content?.map((item) => item.text || '').join('\n') || '' }
       },
       presentCall: (args) => ({ card: 'generic', title: '索引状态', kind: 'read', rawInput: args?.project }),
     },
@@ -65,17 +153,17 @@ export function createToolDefinitions(client) {
       },
       output: {
         schema: { type: 'object', additionalProperties: true },
-        render: (_args, value) => renderText(value, 'No matching symbols found.'),
+        render: renderJson,
       },
       async execute(args, exec) {
-        const result = await client.callTool('search_graph', {
+        return callJsonTool(client, 'search_graph', {
           ...projectArgs(args),
           name_pattern: args.name_pattern || '',
           label: args.label || '',
           file_pattern: args.file_path_pattern || '',
           limit: args.limit || 50,
+          format: 'json',
         }, exec?.signal)
-        return { ok: true, raw: result.content?.map((item) => item.text || '').join('\n') || '' }
       },
       presentCall: (args) => ({ card: 'generic', title: 'Code Search', kind: 'read', rawInput: args?.name_pattern || 'all' }),
     },
@@ -91,17 +179,55 @@ export function createToolDefinitions(client) {
       },
       output: {
         schema: { type: 'object', additionalProperties: true },
-        render: (_args, value) => renderText(value, 'No snippet available.'),
+        render: renderJson,
       },
       async execute(args, exec) {
-        const result = await client.callTool('get_code_snippet', {
+        const snippetArgs = {
           ...projectArgs(args),
           qualified_name: args.qualified_name,
           source_mode: args.source_mode || 'auto',
-          start_line: args.start_line,
-          max_lines: args.max_lines,
-        }, exec?.signal)
-        return { ok: true, snippet: result.content?.map((item) => item.text || '').join('\n') || '' }
+          ...(args.start_line === undefined ? {} : { start_line: args.start_line }),
+          ...(args.max_lines === undefined ? {} : { max_lines: args.max_lines }),
+          format: 'json',
+        }
+        try {
+          return jsonResult(await client.callTool('get_code_snippet', snippetArgs, exec?.signal))
+        } catch (error) {
+          if (exec?.signal?.aborted || error?.name === 'AbortError') throw error
+          if (!symbolNotFound(error)) return errorResult(error)
+
+          const namePattern = symbolNamePattern(args.qualified_name)
+          if (!namePattern) return errorResult(error)
+          let candidates
+          try {
+            const searchResult = await client.callTool('search_graph', {
+              project: args.project,
+              name_pattern: namePattern,
+              limit: 20,
+              format: 'json',
+            }, exec?.signal)
+            candidates = [...qualifiedNameCandidates(searchResult)]
+          } catch (searchError) {
+            if (exec?.signal?.aborted || searchError?.name === 'AbortError') throw searchError
+            return errorResult(error, { lookup_error: searchError instanceof Error ? searchError.message : String(searchError) })
+          }
+
+          if (candidates.length !== 1) {
+            return errorResult(error, { candidates })
+          }
+
+          const resolvedQualifiedName = candidates[0]
+          try {
+            const result = await client.callTool('get_code_snippet', {
+              ...snippetArgs,
+              qualified_name: resolvedQualifiedName,
+            }, exec?.signal)
+            return { ...jsonResult(result), resolved_qualified_name: resolvedQualifiedName }
+          } catch (retryError) {
+            if (exec?.signal?.aborted || retryError?.name === 'AbortError') throw retryError
+            return errorResult(retryError, { attempted_qualified_name: resolvedQualifiedName })
+          }
+        }
       },
       presentCall: (args) => ({ card: 'generic', title: 'Code Snippet', kind: 'read', rawInput: args?.qualified_name }),
     },
@@ -116,16 +242,16 @@ export function createToolDefinitions(client) {
       },
       output: {
         schema: { type: 'object', additionalProperties: true },
-        render: (_args, value) => renderText(value, 'No call paths found.'),
+        render: renderJson,
       },
       async execute(args, exec) {
-        const result = await client.callTool('trace_path', {
+        return callJsonTool(client, 'trace_path', {
           ...projectArgs(args),
           function_name: args.symbol,
           direction: args.direction || 'both',
           depth: args.max_depth || 3,
+          format: 'json',
         }, exec?.signal)
-        return { ok: true, raw: result.content?.map((item) => item.text || '').join('\n') || '' }
       },
       presentCall: (args) => ({ card: 'generic', title: 'Code Call Trace', kind: 'read', rawInput: args?.symbol }),
     },
@@ -139,15 +265,15 @@ export function createToolDefinitions(client) {
       },
       output: {
         schema: { type: 'object', additionalProperties: true },
-        render: (_args, value) => renderText(value, 'No architectural summary available.'),
+        render: renderJson,
       },
       async execute(args, exec) {
-        const result = await client.callTool('get_architecture', {
+        return callJsonTool(client, 'get_architecture', {
           ...projectArgs(args),
           path: args.directory || '',
           aspects: args.aspects || ['overview'],
+          format: 'json',
         }, exec?.signal)
-        return { ok: true, overview: result.content?.map((item) => item.text || '').join('\n') || '' }
       },
       presentCall: (args) => ({ card: 'generic', title: 'Architecture Summary', kind: 'read', rawInput: args?.directory || '' }),
     },
@@ -163,17 +289,17 @@ export function createToolDefinitions(client) {
       },
       output: {
         schema: { type: 'object', additionalProperties: true },
-        render: (_args, value) => renderText(value, 'No matches found.'),
+        render: renderJson,
       },
       async execute(args, exec) {
-        const result = await client.callTool('search_code', {
+        return callJsonTool(client, 'search_code', {
           ...projectArgs(args),
           pattern: args.query,
           regex: args.regex ?? false,
           file_pattern: args.file_pattern || '',
           limit: args.limit || 50,
+          format: 'json',
         }, exec?.signal)
-        return { ok: true, results: result.content?.map((item) => item.text || '').join('\n') || '' }
       },
       presentCall: (args) => ({ card: 'generic', title: 'Search Code Text', kind: 'read', rawInput: args?.query }),
     },

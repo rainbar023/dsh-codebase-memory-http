@@ -18,9 +18,10 @@ test('initializes an MCP HTTP session and lists projects', async (t) => {
   t.after(() => client.dispose())
 
   await client.connect()
-  const result = await client.callTool('list_projects')
+  const result = await client.callTool('list_projects', { format: 'json' })
   const text = result.content?.map((item) => item.text || '').join('\n') || ''
 
+  assert.ok(result.structuredContent)
   assert.match(text, /C-Users-rainb-Documents-Codex-2026-12-21-co/)
 })
 
@@ -35,10 +36,12 @@ test('calls a graph search tool through the same session', async (t) => {
     project: 'C-Users-rainb-Documents-Codex-2026-12-21-co',
     name_pattern: 'CodebaseMemoryHttpClient',
     limit: 5,
+    format: 'json',
   })
   const text = result.content?.map((item) => item.text || '').join('\n') || ''
 
   assert.equal(result.isError, false)
+  assert.ok(result.structuredContent)
   assert.match(text, /CodebaseMemoryHttpClient/)
 })
 
@@ -66,7 +69,7 @@ test('registers and executes DSH project and search tools', async (t) => {
 
   assert.equal(definitions.size, 7)
   const projects = await definitions.get('cbm_projects').execute({ reason: 'integration test' }, {})
-  assert.match(projects.raw, /C-Users-rainb-Documents-Codex-2026-12-21-co/)
+  assert.match(JSON.stringify(projects.data), /C-Users-rainb-Documents-Codex-2026-12-21-co/)
 
   const search = await definitions.get('cbm_search').execute({
     project: 'C-Users-rainb-Documents-Codex-2026-12-21-co',
@@ -74,7 +77,7 @@ test('registers and executes DSH project and search tools', async (t) => {
     limit: 5,
   }, {})
   assert.equal(search.ok, true)
-  assert.match(search.raw, /CodebaseMemoryHttpClient/)
+  assert.match(JSON.stringify(search.data), /CodebaseMemoryHttpClient/)
 })
 
 // The bridge can restart independently of a long-lived DSH plugin instance.
@@ -158,8 +161,9 @@ test('exposes index status without performing index writes', async () => {
   const status = definitions.find((item) => item.name === 'cbm_status')
   assert.ok(status)
   const result = await status.execute({ project: 'E-plarg-admin' }, {})
-  assert.match(result.raw, /watched: false/)
+  assert.match(result.data.text, /watched: false/)
   assert.equal(calls.length, 1)
   assert.equal(calls[0].name, 'index_status')
   assert.equal(calls[0].args.project, 'E-plarg-admin')
+  assert.equal(calls[0].args.format, 'json')
 })

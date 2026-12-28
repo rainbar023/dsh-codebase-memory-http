@@ -167,17 +167,29 @@ def enable_kill_on_close_job() -> bool:
         return False
 
 
-def tool_text(result: Any, tool: str) -> str:
-    """Extract text from an MCP tools/call result; raise when it reports an error."""
+def tool_value(result: Any, tool: str) -> Any:
+    """Read structured tool data, falling back to JSON or text content."""
     if not isinstance(result, dict):
-        return str(result or "")
+        return result
+
     content = result.get("content")
-    text = ""
-    if isinstance(content, list):
-        text = "\n".join(str(item.get("text", "")) for item in content if isinstance(item, dict))
+    text = "\n".join(
+        str(item.get("text", ""))
+        for item in content
+        if isinstance(item, dict) and item.get("type") == "text"
+    ) if isinstance(content, list) else ""
     if result.get("isError"):
         raise RuntimeError(f"{tool} failed: {text[:500] or 'upstream reported an error'}")
-    return text
+
+    structured = result.get("structuredContent")
+    if structured is not None:
+        return structured
+    if text:
+        try:
+            return json.loads(text)
+        except ValueError:
+            return {"text": text}
+    return {"content": content} if content else {}
 
 
 class WatchSession:
@@ -225,12 +237,9 @@ class WatchSession:
             "name": "index_repository",
             "arguments": {"repo_path": self.project, "mode": self.mode},
         })
-        text = tool_text(result, "index_repository")
-        LOGGER.info("index complete project=%s result=%s", self.project, text[:300].replace("\n", " "))
-        try:
-            payload = json.loads(text)
-        except ValueError:
-            return None
+        payload = tool_value(result, "index_repository")
+        rendered = json.dumps(payload, ensure_ascii=False)
+        LOGGER.info("index complete project=%s result=%s", self.project, rendered[:300].replace("\n", " "))
         if isinstance(payload, dict):
             name = payload.get("project")
             return str(name) if name else None
@@ -239,11 +248,24 @@ class WatchSession:
     def watch_state(self, project_name: str) -> str | None:
         """Return 'true'/'false' from index_status, or None when unknown."""
         try:
-            result = self._request("tools/call", {"name": "index_status", "arguments": {"project": project_name}})
-            text = tool_text(result, "index_status")
+            result = self._request("tools/call", {
+                "name": "index_status",
+                "arguments": {"project": project_name, "format": "json"},
+            })
+            payload = tool_value(result, "index_status")
         except (OSError, RuntimeError, queue.Empty) as exc:
             LOGGER.warning("watch status probe failed project=%s error=%s", self.project, exc)
             return None
+        if isinstance(payload, dict):
+            watch = payload.get("watch")
+            watched = watch.get("watched") if isinstance(watch, dict) else payload.get("watched")
+            if isinstance(watched, bool):
+                return "true" if watched else "false"
+            if isinstance(watched, str) and watched.lower() in ("true", "false"):
+                return watched.lower()
+            text = payload.get("text", "")
+        else:
+            text = payload if isinstance(payload, str) else ""
         match = WATCHED_PATTERN.search(text)
         return match.group(1) if match else None
 
